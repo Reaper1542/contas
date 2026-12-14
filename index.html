@@ -140,7 +140,52 @@ const toast=m=>{const t=$('#ts');t.textContent=m;t.classList.add('on');clearTime
 const SEED=[];
 function load(){K.forEach(k=>{try{S[k]=JSON.parse(ls('fin:'+k)||'[]')}catch(e){S[k]=[]}});
  if(!ls('fin:seeded')){if(!S.jobs.length){S.jobs=SEED;save('jobs')}ls('fin:seeded','1')}}
-function save(k){try{localStorage.setItem('fin:'+k,JSON.stringify(S[k]))}catch(e){toast('Sem espaço para guardar. Exporta uma cópia.')}}
+function save(k){try{localStorage.setItem('fin:'+k,JSON.stringify(S[k]))}catch(e){toast('Sem espaço para guardar. Exporta uma cópia.')}if(K.includes(k))SY.soon()}
+/* ---------- sincronização (Gist privado do GitHub, cifrado) ---------- */
+const SY={c(){try{return JSON.parse(localStorage.getItem('fin:sync')||'null')}catch(e){return null}},put(c){c?localStorage.setItem('fin:sync',JSON.stringify(c)):localStorage.removeItem('fin:sync')},busy:0,t:0,kc:{},
+ soon(){if(!SY.c())return;clearTimeout(SY.t);SY.t=setTimeout(()=>SY.run(),2500)},
+ st(m,ok){const e=$('.sync');if(!e)return;e.querySelector('span').textContent=m;e.classList.toggle('on',!!ok);e.title=m}};
+const syB64=u=>{let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(s)};
+const syUn=b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0));
+async function syKey(pass,salt){const id=pass+'|'+salt;if(SY.kc[id])return SY.kc[id];const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+ return SY.kc[id]=await crypto.subtle.deriveKey({name:'PBKDF2',salt:syUn(salt),iterations:200000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function syEnc(obj,pass,salt){salt=salt||syB64(crypto.getRandomValues(new Uint8Array(16)));const iv=crypto.getRandomValues(new Uint8Array(12)),k=await syKey(pass,salt);
+ const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(obj))));return {v:1,s:salt,i:syB64(iv),c:syB64(ct),at:new Date().toISOString()}}
+async function syDec(p,pass){const k=await syKey(pass,p.s);try{return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:syUn(p.i)},k,syUn(p.c))))}catch(e){throw new Error('PASS')}}
+async function syApi(path,tok,opt={}){const r=await fetch('https://api.github.com'+path,{...opt,cache:'no-store',headers:{Authorization:'Bearer '+tok,Accept:'application/vnd.github+json',...(opt.body?{'Content-Type':'application/json'}:{})}});
+ if(r.status===401)throw new Error('TOKEN');if(r.status===403||r.status===404){const j=await r.json().catch(()=>({}));throw new Error(r.status===404?'GIST':'PERM:'+(j.message||''))}if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function syPull(c){const g=await syApi('/gists/'+c.gist,c.tok),f=g.files&&g.files['contas.json'];if(!f)return null;let t=f.content;
+ if(f.truncated){const r=await fetch(f.raw_url,{cache:'no-store'});t=await r.text()}if(!t||!t.trim()||t.trim()==='{}')return null;const p=JSON.parse(t);return {p,d:await syDec(p,c.pass)}}
+function syMerge(L,R,B){const o={};for(const k of K){const l=L[k]||[],r=R[k]||[],b=B&&B[k]?B[k]:[],mi=a=>new Map(a.map(x=>[x.id,x])),Lm=mi(l),Rm=mi(r),Bm=mi(b),ids=[...new Set([...l.map(x=>x.id),...r.map(x=>x.id)])],out=[];
+ for(const id of ids){const x=Lm.get(id),y=Rm.get(id),z=Bm.get(id);
+  if(z){if(!x||!y)continue;out.push(JSON.stringify(x)!==JSON.stringify(z)?x:y)}else out.push(x||y)}o[k]=out}return o}
+const syLocal=()=>Object.fromEntries(K.map(k=>[k,S[k]]));
+async function syRun(manual){const c=SY.c();if(!c||SY.busy)return;if(!navigator.onLine){SY.st('Sem internet · guardado neste dispositivo');return}SY.busy=1;SY.st('A sincronizar…');
+ try{let base=null;try{base=JSON.parse(localStorage.getItem('fin:sybase')||'null')}catch(e){}
+  const rem=await syPull(c),L=syLocal(),M=rem?syMerge(L,rem.d,base):L,mj=JSON.stringify(M);let ch=0;
+  for(const k of K)if(JSON.stringify(L[k])!==JSON.stringify(M[k])){S[k]=M[k];try{localStorage.setItem('fin:'+k,JSON.stringify(M[k]))}catch(e){}ch=1}
+  if(!rem||JSON.stringify(rem.d)!==mj){const p=await syEnc(M,c.pass,rem&&rem.p.s);await syApi('/gists/'+c.gist,c.tok,{method:'PATCH',body:JSON.stringify({files:{'contas.json':{content:JSON.stringify(p)}}})})}
+  try{localStorage.setItem('fin:sybase',mj)}catch(e){}c.at=new Date().toISOString();c.err='';SY.put(c);
+  SY.st('Sincronizado '+new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}),1);if(ch)render();if(manual)toast(ch?'Sincronizado: recebi alterações de outro aparelho':'Sincronizado')}
+ catch(e){const m=e.message==='PASS'?'Frase-passe errada (não é a mesma dos outros aparelhos)':e.message==='TOKEN'?'O token do GitHub não é válido ou expirou':e.message==='GIST'?'Não encontrei o cofre no GitHub (foi apagado?)':/^PERM/.test(e.message)?'O token não tem permissão para gists':/Failed to fetch|NetworkError|Load failed/.test(e.message)?'Sem ligação ao GitHub':e.message;
+  c.err=m;SY.put(c);SY.st('Não sincronizado · guardado neste dispositivo');if(manual||e.message==='PASS'||e.message==='TOKEN')toast('Sincronização: '+m)}
+ finally{SY.busy=0;if(tab==='mais'&&manual)render()}}
+SY.run=syRun;
+async function syConnect(tok,pass){if(!tok||!pass){toast('Preenche o token e a frase-passe');return}if(pass.length<8){toast('A frase-passe deve ter pelo menos 8 caracteres');return}
+ SY.st('A ligar…');try{const u=await syApi('/user',tok);let gist=null;for(let pg=1;pg<6&&!gist;pg++){const gs=await syApi('/gists?per_page=100&page='+pg,tok);const f=gs.find(g=>g.description==='contas-sync'&&g.files&&g.files['contas.json']);if(f)gist=f.id;if(gs.length<100)break}
+  let novo=0;if(!gist){const p=await syEnc(syLocal(),pass);const g=await syApi('/gists',tok,{method:'POST',body:JSON.stringify({description:'contas-sync',public:false,files:{'contas.json':{content:JSON.stringify(p)}}})});gist=g.id;novo=1}
+  else{const t=await syPull({tok,pass,gist});}/* valida a frase-passe antes de guardar */
+  localStorage.removeItem('fin:sybase');SY.put({tok,pass,gist,user:u.login,at:'',err:''});toast(novo?'Cofre criado. Liga agora os outros aparelhos com o mesmo token e frase-passe.':'Ligado ao cofre existente. A juntar os dados…');await syRun();render()}
+ catch(e){SY.st('Guardado neste dispositivo');toast(e.message==='PASS'?'Frase-passe errada: tem de ser a mesma que usaste no primeiro aparelho.':e.message==='TOKEN'?'Token inválido.':/^PERM/.test(e.message)?'O token precisa da permissão «gist».':'Não foi possível ligar: '+e.message)}}
+function syncHTML(){const c=SY.c();
+ if(c)return `<h2>Sincronização <small>ligada</small></h2><div class="list" style="padding:16px"><p class="mut" style="margin:0 0 10px">Os dados deste aparelho são cifrados com a tua frase-passe e guardados num Gist secreto da conta GitHub <b>${esc(c.user||'')}</b>. Sincroniza ao abrir a app, depois de cada alteração e de 2 em 2 minutos.</p>
+ <p style="margin:0 0 12px;font-size:14px">${c.err?`<span class="neg">${esc(c.err)}</span>`:c.at?'Última sincronização: '+new Date(c.at).toLocaleString('pt-PT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'Ainda não sincronizou.'}</p>
+ <div class="bar"><button class="b" data-a="synow">Sincronizar agora</button><span class="sp"></span><button class="b g" data-a="syoff">Desligar neste aparelho</button></div>
+ <p class="mut" style="font-size:12.5px;margin:10px 0 0">Os anexos (fotos e PDF) não sincronizam: ficam só no aparelho onde os juntaste. O bloqueio e o Face ID também são de cada aparelho.</p></div>`;
+ return `<h2>Sincronização <small>desligada</small></h2><div class="list" style="padding:16px"><p class="mut" style="margin:0 0 12px">Para teres os mesmos dados no telemóvel e no computador. Faz isto primeiro no aparelho que tem os dados todos, e depois nos outros com <b>o mesmo token e a mesma frase-passe</b>.</p>
+ <ol class="mut" style="margin:0 0 12px;padding-left:20px;font-size:13.5px;line-height:1.6"><li>Em github.com → Settings → Developer settings → Personal access tokens → <b>Tokens (classic)</b> → Generate new token (classic).</li><li>Marca só a caixa <b>gist</b>, escolhe a validade e gera. Copia o token (começa por ghp_).</li><li>Cola-o aqui e inventa uma frase-passe. A frase-passe cifra os dados: sem ela ninguém os lê, nem o GitHub. Se a perderes, os dados na nuvem não se recuperam (os de cada aparelho ficam).</li></ol>
+ <div class="two"><label>Token do GitHub<input id="sytok" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_…"></label><label>Frase-passe (mín. 8 caracteres)<input id="sypass" type="password" autocomplete="new-password"></label></div>
+ <div class="bar" style="margin-top:12px"><span class="sp"></span><button class="b" data-a="syon">Ligar sincronização</button></div></div>`}
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('fin',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 const idbAll=()=>new Promise(res=>{try{const q=IDB.transaction('f').objectStore('f').openCursor(),o={};q.onsuccess=()=>{const c=q.result;if(c){o[c.key]=c.value;c.continue()}else res(o)};q.onerror=()=>res({})}catch(e){res({})}});
 const idbPut=(k,v)=>new Promise((res,rej)=>{const t=IDB.transaction('f','readwrite');t.objectStore('f').put(v,k);t.oncomplete=res;t.onerror=()=>rej(t.error)});
@@ -400,14 +445,14 @@ function secHTML(){const on=LK.on(),bio=!!LK.cred(),sec=isSecureContext;
 function quickHTML(){const u=location.href.split(/[?#]/)[0];return `<h2>Atalho para despesas</h2><div class="list" style="padding:16px"><p class="mut" style="margin:0 0 10px">Este endereço abre a app diretamente no formulário de nova despesa. Usa-o num atalho da app Atalhos do iPhone ou como marcador.</p>
  <div class="bar"><input readonly value="${esc(u)}?add=exp" style="flex:1 1 260px;background:var(--bg)"><button class="b g" data-a="copy" data-v="${esc(u)}?add=exp">Copiar</button></div>
  <p class="mut" style="font-size:12.5px;margin:8px 0 0">Também aceita valor, tipo e descrição já preenchidos: <code>?add=exp&amp;v=12,50&amp;c=Alimentação&amp;d=Café</code>. A despesa nunca é gravada sem tocares em Guardar.</p></div>`}
-const vMais=()=>secHTML()+quickHTML()+`<h2>Cotações em tempo real</h2><div class="list" style="padding:16px"><p class="mut" style="margin:0 0 12px">Cria uma conta gratuita num destes serviços, copia a chave (API key) e cola-a aqui. Depois, em cada investimento ou fatia de pie, escreve o símbolo da bolsa. A chave fica só neste navegador e não entra na cópia de segurança.</p>
+const vMais=()=>syncHTML()+secHTML()+quickHTML()+`<h2>Cotações em tempo real</h2><div class="list" style="padding:16px"><p class="mut" style="margin:0 0 12px">Cria uma conta gratuita num destes serviços, copia a chave (API key) e cola-a aqui. Depois, em cada investimento ou fatia de pie, escreve o símbolo da bolsa. A chave fica só neste navegador e não entra na cópia de segurança.</p>
  <div class="two"><label>Serviço<select id="qprov">${Object.entries(QP).map(([k,v])=>`<option value="${k}" ${(QC.prov||'finnhub')===k?'selected':''}>${v.n}</option>`).join('')}</select></label><label>Atualizar a cada<select id="qmin">${[1,5,15,60].map(m=>`<option value="${m}" ${(+QC.min||5)===m?'selected':''}>${m} min</option>`).join('')}<option value="0" ${QC.auto===false?'selected':''}>Só manualmente</option></select></label></div>
  <label>Chave da API (ações)<input id="qkey" type="password" autocomplete="off" spellcheck="false" placeholder="cola aqui a tua chave" value="${esc(QC.key||'')}"></label>
  <label>Chave Alpha Vantage (ETF europeus, opcional)<input id="qkey2" type="password" autocomplete="off" spellcheck="false" placeholder="alphavantage.co → Get free API key" value="${esc(QC.key2||'')}"></label>
  <p class="mut" style="font-size:13px;margin:8px 0 0">Para ETF da bolsa alemã usa o sufixo <b>.DEX</b> (ex.: SXR8.DEX). Se escreveres só SXR8, a app tenta sozinha a Xetra. Como o Alpha Vantage só dá 25 pedidos por dia, estes ETF atualizam de 3 em 3 horas (ou quando carregas em ↻).</p>
  <p class="mut" style="font-size:13px;margin:8px 0 12px">${QP[QC.prov||'finnhub'].h} Conversão para euros pelas taxas do BCE (frankfurter.app, sem chave)${QC.fxAt?' · última: '+fd(QC.fxAt)+(QC.fx?.USD?' · 1 € = '+QC.fx.USD.toLocaleString('pt-PT',{maximumFractionDigits:4})+' $':''):''}.</p>
  ${QC.lastErr?`<p class="neg" style="font-size:13px;margin:0 0 10px">Último erro: ${esc(QC.lastErr)}${/bloqueou/.test(QC.lastErr)?' — experimenta abrir o ficheiro no Chrome ou no Firefox.':''}</p>`:''}<div class="bar"><span id="qbar3">${qbarHTML()}</span><span class="sp"></span>${QC.key?'<button class="b g" data-a="qclr">Apagar chave</button>':''}<button class="b" data-a="qsv">Guardar e atualizar</button></div></div>
-<h2>Cópia de segurança</h2><div class="bar"><button class="b" data-a="exp">Exportar dados (JSON)</button><label class="b g">Importar JSON<input type="file" id="imp" accept=".json" hidden></label></div><p class="mut">Aceita a cópia completa ou o ficheiro antigo só com trabalhos (junta sem duplicar). A cópia inclui os anexos. Faz uma de vez em quando e guarda-a: os dados vivem apenas neste navegador, neste computador.</p>`;
+<h2>Cópia de segurança</h2><div class="bar"><button class="b" data-a="exp">Exportar dados (JSON)</button><label class="b g">Importar JSON<input type="file" id="imp" accept=".json" hidden></label></div><p class="mut">Aceita a cópia completa ou o ficheiro antigo só com trabalhos (junta sem duplicar). A cópia inclui os anexos. Faz uma de vez em quando e guarda-a. Sem a sincronização ligada, os dados vivem apenas neste aparelho.</p>`;
 const V={resumo:vResumo,receitas:vReceitas,despesas:vDespesas,contas:vContas,mais:vMais};
 function snap(){try{const a=r2(S.acc.reduce((t,x)=>t+cur(x),0)),i=r2(S.inv.reduce((t,x)=>t+cur(x),0)),p=r2(S.pies.reduce((t,x)=>t+pv(x),0)),d=today(),h=S.hist,l=h[h.length-1];
  if(!a&&!i&&!p&&!h.length)return;if(l&&l.d===d){if(l.a===a&&l.i===i&&l.p===p)return;Object.assign(l,{a,i,p})}else h.push({id:'h'+d,d,a,i,p});if(h.length>4000)h.splice(0,h.length-4000);save('hist')}catch(e){}}
@@ -416,7 +461,7 @@ function evoHTML(){const h=S.hist.slice().sort((x,y)=>x.d.localeCompare(y.d));if
  return `<div class="evo"><svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" aria-label="Evolução do património"><polygon points="0,${Hh} ${pts} ${W},${Hh}" fill="var(--accs)"></polygon><polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke"></polyline></svg>
  <div class="lg"><span>${fd(h[0].d)} · ${eur(d0)}</span><span>mín. ${eur(mn)} · máx. ${eur(mx)}</span><span>${fd(h[h.length-1].d)} · <b class="${ch>=0?'pos':'neg'}">${eur(d1)} (${ch>=0?'+':''}${hide?'••••':(d0?(ch/d0*100).toLocaleString('pt-PT',{maximumFractionDigits:1})+'%':'—')})</b></span></div></div>`}
 function bkBanner(){try{if(!(S.acc.length+S.inv.length+S.exp.length+S.pies.length+S.inc.length+S.jobs.length))return `<div class="bk"><span>Ainda não há dados neste aparelho. Importa a cópia de segurança (JSON) que exportaste da versão anterior.</span><label class="b">Importar JSON<input type="file" id="imp" accept=".json,application/json" hidden></label></div>`;const has=S.acc.length+S.inv.length+S.exp.length+S.pies.length+S.inc.length>0;if(!has||ls('fin:bksnooze')===today())return'';const le=ls('fin:lastexp'),days=le?todayN()-dn(le):null;if(days!==null&&days<7)return'';
- return `<div class="bk"><span>${le?'A última cópia de segurança tem '+days+' dias.':'Ainda não fizeste nenhuma cópia de segurança.'} Os teus dados vivem só neste navegador: se forem apagados, só a cópia os recupera.</span><button class="b g" data-a="bks">Lembrar amanhã</button><button class="b" data-a="exp">Exportar agora</button></div>`}catch(e){return''}}
+ return `<div class="bk"><span>${le?'A última cópia de segurança tem '+days+' dias.':'Ainda não fizeste nenhuma cópia de segurança.'} ${SY.c()?'A sincronização protege-te se perderes um aparelho, mas uma cópia guarda o estado de um dia.':'Os teus dados vivem só neste navegador: se forem apagados, só a cópia os recupera.'}</span><button class="b g" data-a="bks">Lembrar amanhã</button><button class="b" data-a="exp">Exportar agora</button></div>`}catch(e){return''}}
 function render(a){snap();
  $('#hb').textContent=hide?'Mostrar valores':'Ocultar valores';$('#fab').hidden=tab==='mais';
  $('#nav').innerHTML=TABS.map(([k,t])=>`<button data-t="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
@@ -533,6 +578,9 @@ document.addEventListener('click',e=>{
  else if(a==='addsl')$('#sl').insertAdjacentHTML('beforeend',slRow({}))
  else if(a==='rmsl')b.closest('.slr').remove()
  else if(a==='exp')exportAll()
+ else if(a==='syon')syConnect($('#sytok').value.trim(),$('#sypass').value)
+ else if(a==='synow')syRun(1)
+ else if(a==='syoff')modal('<p>Desligar a sincronização neste aparelho? Os dados ficam aqui e na nuvem; só deixam de se atualizar entre si.</p>',()=>{SY.put(null);localStorage.removeItem('fin:sybase');SY.st('Guardado neste dispositivo',1);render()},'Desligar')
  else if(a==='jv'){JV=v;ls('fin:jv',v);render(1)}
  else if(a==='calm'){if(+v===0){CAL.m=today().slice(0,7);CAL.d=today()}else{const[y,m]=CAL.m.split('-').map(Number),t=m-1+(+v),Y=y+Math.floor(t/12),M=((t%12)+12)%12;CAL.m=Y+'-'+String(M+1).padStart(2,'0');CAL.d=CAL.m+'-01'}render()}
  else if(a==='cald'){CAL.d=v;if(v.slice(0,7)!==CAL.m)CAL.m=v.slice(0,7);render()}
@@ -572,7 +620,9 @@ $('#lkbio').onclick=()=>tryBio();
 $('#lkf').onsubmit=async e=>{e.preventDefault();if(await hpin($('#lkp').value.trim())===LK.pinh())unlock();else{$('#lkm').textContent='Código errado';$('#lkp').value=''}};
 let rzt;addEventListener('resize',()=>{clearTimeout(rzt);rzt=setTimeout(()=>{if(tab==='contas')render()},200)});
 (async()=>{try{IDB=await idb();FB=await idbAll();navigator.storage?.persist?.()}catch(e){}try{navigator.storage?.persist?.()}catch(e){}
-if(LK.on())lockNow();load();migrate();fillTk();runRec();applyQ();render(1);handleURL();if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});if((QC.key||QC.key2)&&QC.auto!==false)setTimeout(()=>refreshQ(1),800)})();
+if(LK.on())lockNow();load();migrate();fillTk();runRec();applyQ();render(1);handleURL();if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});if((QC.key||QC.key2)&&QC.auto!==false)setTimeout(()=>refreshQ(1),800);
+if(SY.c())setTimeout(()=>syRun(),400);setInterval(()=>{if(document.visibilityState==='visible')syRun()},120000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syRun()});addEventListener('online',()=>syRun())})();
 </script>
 </body>
 </html>
