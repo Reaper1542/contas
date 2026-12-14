@@ -1,0 +1,32 @@
+CONTAS — como instalar no iPhone e no computador
+
+1. PUBLICAR (uma vez)
+   O Face ID / Touch ID e a instalação no iPhone só funcionam com a app num endereço https.
+   Opção simples: GitHub Pages (grátis e permanente)
+   - Cria uma conta em github.com e um repositório novo (pode ser privado só com GitHub Pro; público também serve: o código não tem dados teus).
+   - Carrega todos os ficheiros desta pasta (index.html, manifest.webmanifest, sw.js e os 3 ícones).
+   - Settings → Pages → Branch: main → Save. Ao fim de 1 minuto tens um endereço tipo https://<utilizador>.github.io/<repositório>/
+   Para atualizar mais tarde, basta substituir o index.html no repositório.
+
+2. PASSAR OS DADOS
+   Os dados nunca saem do aparelho. Em cada aparelho (iPhone e computador):
+   abre o endereço → «Importar JSON» → escolhe a cópia exportada da versão antiga.
+   Atenção: o iPhone e o computador ficam com cópias separadas. Para passar dados de um para o outro,
+   usa Dados → Exportar no primeiro e Importar no segundo.
+
+3. INSTALAR NO IPHONE
+   Safari → abre o endereço → botão Partilhar → «Adicionar ao ecrã principal».
+   - Se quiseres usar o atalho de despesas da app Atalhos (ponto 5), desliga «Abrir como app web».
+     Assim a app e o atalho usam os mesmos dados (os do Safari).
+   - Se preferires a app em ecrã inteiro, deixa ligado e usa o botão «+ Despesa» dentro da app.
+   Importa o JSON depois de instalar, a partir do ícone (o iPhone guarda os dados de cada forma em separado).
+
+4. FACE ID / TOUCH ID
+   Na app: Dados → Segurança → escolhe um código (4 a 8 números) → Ativar bloqueio → Ativar Face ID / Touch ID.
+   Repete em cada aparelho. A app volta a bloquear quando sais dela mais de 1 minuto.
+
+5. ATALHO / WIDGET PARA DESPESAS (iPhone)
+   App Atalhos → + → ação «Abrir URLs» → cola o endereço que aparece em Dados → Atalho para despesas
+   (termina em ?add=exp) → dá o nome «Nova despesa».
+   Depois: ecrã principal → toque longo → Editar → Adicionar widget → Atalhos → escolhe «Nova despesa».
+   Também o podes pôr no Centro de Controlo ou no botão de Ação.
